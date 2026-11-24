@@ -22,10 +22,14 @@ NUMBER_OF_SEEDS = 10        #10
 FIRST_SEED = 42             #42
 
 #For transfer volume analysis
-ANALYSIS = "transfer"       # "aircraft" or "transfer"
+ANALYSIS = "gate"       # "aircraft" or "transfer" or "gate"
 
 TRANSFER_PERCENTAGES = [0,10,20,30,40,50,60,70,80,90,100] #[20, 30, 40, 50, 60, 70, 80]         #range of volume fractions
 TRANSFER_AIRCRAFT_COUNT = 22                                #took equal to contact gates
+
+#Inoperable gate sensitivity
+CLOSED_GATES = list(range(0, 23))
+GATE_AIRCRAFT_COUNT = 22                                    #took equal to contact gates (baseline)
 
 # Only include solutions meeting this relative gap
 MAX_ACCEPTED_GAP = 0.01
@@ -273,6 +277,296 @@ def run_transfer_sensitivity():
         )
 
 
+
+# ============================================================
+# INOPERABLE GATE SENSITIVITY
+# ============================================================
+
+def run_gate_sensitivity():
+
+    results = []
+
+    raw_file = PROJECT_FOLDER / "Sensitivity_Gate_Raw.csv"
+    summary_file = PROJECT_FOLDER / "Sensitivity_Gate_Summary.csv"
+    paired_file = PROJECT_FOLDER / "Sensitivity_Gate_Paired.csv"
+
+    walking_graph = PROJECT_FOLDER / "Sensitivity_Gate_Walking.png"
+    relative_graph = PROJECT_FOLDER / "Sensitivity_Gate_Relative.png"
+    apron_graph = PROJECT_FOLDER / "Sensitivity_Gate_Apron.png"
+    runtime_graph = PROJECT_FOLDER / "Sensitivity_Gate_Runtime.png"
+
+    seeds = range(
+        FIRST_SEED,
+        FIRST_SEED + NUMBER_OF_SEEDS
+    )
+
+    total_runs = len(CLOSED_GATES) * NUMBER_OF_SEEDS
+
+    run_number = 0
+
+    # --------------------------------------------------------
+    # RUN ALL SCENARIOS
+    # --------------------------------------------------------
+
+    for gate in CLOSED_GATES:
+
+        for seed in seeds:
+
+            run_number += 1
+
+            print(
+                f"Run {run_number}/{total_runs}: "
+                f"Closed gate {gate}, seed {seed}",
+                flush=True
+            )
+
+            result = run_scenario(
+                GATE_AIRCRAFT_COUNT,
+                seed,
+                extra_args=[
+                    "--closed-gate",
+                    str(gate)
+                ]
+            )
+
+            if result is not None:
+
+                result["Closed gate"] = gate
+
+                results.append(result)
+
+                # Save after every successful run
+                pd.DataFrame(results).to_csv(
+                    raw_file,
+                    index=False
+                )
+
+    if not results:
+        print("No results collected.")
+        return
+
+    raw_data = pd.DataFrame(results)
+
+    # --------------------------------------------------------
+    # FILTER SOLUTIONS
+    # --------------------------------------------------------
+
+    accepted_data = raw_data[
+        raw_data["MIP Gap"] <= MAX_ACCEPTED_GAP
+    ].copy()
+
+    if accepted_data.empty:
+        print("No solutions met the MIP gap criterion.")
+        return
+
+    # Keep only seeds with accepted solutions
+    # for every gate closure scenario
+
+    seed_counts = accepted_data.groupby(
+        "Seed"
+    )["Closed gate"].nunique()
+
+    complete_seeds = seed_counts[
+        seed_counts == len(CLOSED_GATES)
+    ].index
+
+    accepted_data = accepted_data[
+        accepted_data["Seed"].isin(complete_seeds)
+    ].copy()
+
+    if accepted_data.empty:
+        print("No complete sets of paired scenarios.")
+        return
+
+    # --------------------------------------------------------
+    # EXTRACT BASELINE RESULTS
+    # --------------------------------------------------------
+
+    baseline = accepted_data[
+        accepted_data["Closed gate"] == 0
+    ][[
+        "Seed",
+        "Walking distance",
+        "Apron usage"
+    ]].copy()
+
+    baseline = baseline.rename(columns={
+        "Walking distance": "Baseline walking",
+        "Apron usage": "Baseline apron"
+    })
+
+    # Match each scenario to its corresponding baseline
+    accepted_data = accepted_data.merge(
+        baseline,
+        on="Seed",
+        how="inner"
+    )
+
+    # --------------------------------------------------------
+    # CALCULATE RELATIVE PERFORMANCE
+    # --------------------------------------------------------
+
+    accepted_data["Walking increase"] = (
+        100 *
+        (
+            accepted_data["Walking distance"]
+            - accepted_data["Baseline walking"]
+        )
+        / accepted_data["Baseline walking"]
+    )
+
+    accepted_data["Apron change"] = (
+        accepted_data["Apron usage"]
+        - accepted_data["Baseline apron"]
+    )
+
+    accepted_data.to_csv(
+        paired_file,
+        index=False
+    )
+
+    # --------------------------------------------------------
+    # CALCULATE SUMMARY STATISTICS
+    # --------------------------------------------------------
+
+    summary = accepted_data.groupby(
+        "Closed gate"
+    ).agg(
+
+        Mean_Walking=("Walking distance", "mean"),
+        Min_Walking=("Walking distance", "min"),
+        Max_Walking=("Walking distance", "max"),
+
+        Mean_Relative=("Walking increase", "mean"),
+        Min_Relative=("Walking increase", "min"),
+        Max_Relative=("Walking increase", "max"),
+
+        Mean_Apron=("Apron usage", "mean"),
+        Min_Apron=("Apron usage", "min"),
+        Max_Apron=("Apron usage", "max"),
+
+        Mean_Apron_Change=("Apron change", "mean"),
+        Min_Apron_Change=("Apron change", "min"),
+        Max_Apron_Change=("Apron change", "max"),
+
+        Mean_Runtime=("Runtime", "mean"),
+        Min_Runtime=("Runtime", "min"),
+        Max_Runtime=("Runtime", "max"),
+
+        Number_of_Runs=("Seed", "count")
+
+    ).reset_index()
+
+    summary.to_csv(
+        summary_file,
+        index=False
+    )
+
+    # --------------------------------------------------------
+    # GRAPH 1: ABSOLUTE WALKING DISTANCE
+    # --------------------------------------------------------
+
+    plot_gate_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Walking",
+        "Min_Walking",
+        "Max_Walking",
+        "Walking distance",
+        "Walking distance per passenger [m]",
+        "Passenger Walking Distance for Individual Gate Closures",
+        walking_graph
+    )
+
+    # --------------------------------------------------------
+    # GRAPH 2: RELATIVE WALKING DISTANCE INCREASE
+    # --------------------------------------------------------
+
+    plot_gate_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Relative",
+        "Min_Relative",
+        "Max_Relative",
+        "Walking increase",
+        "Increase in walking distance [%]",
+        "Relative Impact of Individual Gate Closures",
+        relative_graph
+    )
+
+    # --------------------------------------------------------
+    # GRAPH 3: CHANGE IN APRON ALLOCATION
+    # --------------------------------------------------------
+
+    plot_gate_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Apron_Change",
+        "Min_Apron_Change",
+        "Max_Apron_Change",
+        "Apron change",
+        "Change in apron allocation [percentage points]",
+        "Impact of Individual Gate Closures on Apron Allocation",
+        apron_graph
+    )
+
+    # --------------------------------------------------------
+    # GRAPH 4: COMPUTATIONAL RUNTIME
+    # --------------------------------------------------------
+
+    plot_gate_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Runtime",
+        "Min_Runtime",
+        "Max_Runtime",
+        "Runtime",
+        "Solver runtime [s]",
+        "Computational Effort for Individual Gate Closures",
+        runtime_graph
+    )
+
+    # --------------------------------------------------------
+    # PRINT RESULTS
+    # --------------------------------------------------------
+
+    print("\nInoperable gate sensitivity analysis completed.")
+
+    print("\nSummary statistics:")
+    print(summary.to_string(index=False))
+
+    print(
+        f"\nComplete seeds retained: "
+        f"{len(complete_seeds)}/{NUMBER_OF_SEEDS}"
+    )
+
+    print("\nGate criticality ranking:")
+
+    ranking = summary[
+        summary["Closed gate"] != 0
+    ].sort_values(
+        "Mean_Relative",
+        ascending=False
+    )
+
+    print(
+        ranking[[
+            "Closed gate",
+            "Mean_Relative",
+            "Mean_Apron_Change"
+        ]].to_string(index=False)
+    )
+
+    print("\nFiles saved:")
+    print(raw_file)
+    print(paired_file)
+    print(summary_file)
+    print(walking_graph)
+    print(relative_graph)
+    print(apron_graph)
+    print(runtime_graph)
+
+
 # ============================================================
 # PLOTTING
 # ============================================================
@@ -342,6 +636,143 @@ def plot_sensitivity(data, raw_data, mean_column, min_column, max_column, raw_co
 
     plt.savefig(filename, dpi=300)
     plt.close()
+
+
+
+# ============================================================
+# INOPERABLE GATE PLOTTING
+# ============================================================
+
+def plot_gate_sensitivity(
+        data, raw_data,
+        mean_column, min_column, max_column,
+        raw_column, ylabel, title, filename):
+
+    x = data["Closed gate"].to_numpy()
+
+    mean = data[mean_column].to_numpy()
+    lower = data[min_column].to_numpy()
+    upper = data[max_column].to_numpy()
+
+    positions = np.arange(len(x))
+
+    # Colour according to gate compatibility
+    colours = []
+
+    for gate in x:
+
+        if gate == 0:
+            colours.append("grey")
+
+        elif gate in [1, 2, 3, 4, 5]:
+            colours.append("tab:blue")
+
+        elif gate in [6, 7, 8, 9, 10]:
+            colours.append("tab:orange")
+
+        elif gate in [16, 17]:
+            colours.append("tab:red")
+
+        else:
+            colours.append("tab:green")
+
+    plt.figure(figsize=(10, 5.5))
+
+    # Mean and minimum-maximum range
+    plt.bar(
+        positions,
+        mean,
+        color=colours,
+        alpha=0.75,
+        yerr=[
+            np.maximum(0, mean - lower),
+            np.maximum(0, upper - mean)
+        ],
+        capsize=3,
+        error_kw={
+            "elinewidth": 0.8,
+            "capthick": 0.8
+        }
+    )
+
+    # Individual seed results
+    for position, gate in zip(positions, x):
+
+        gate_results = raw_data[
+            raw_data["Closed gate"] == gate
+        ][raw_column]
+
+        plt.scatter(
+            np.full(len(gate_results), position),
+            gate_results,
+            color="black",
+            s=10,
+            alpha=0.4,
+            zorder=3
+        )
+
+    # X-axis labels
+    plt.xticks(
+        positions,
+        ["None" if gate == 0 else str(gate) for gate in x]
+    )
+
+    plt.xlabel("Inoperable gate")
+    plt.ylabel(ylabel)
+    plt.title(title, fontsize=11)
+
+    plt.axhline(
+        0,
+        color="black",
+        linewidth=0.8
+    )
+
+    plt.grid(
+        axis="y",
+        alpha=0.3
+    )
+
+    # Legend
+    from matplotlib.patches import Patch
+
+    legend_handles = [
+        Patch(
+            facecolor="grey",
+            label="Baseline"
+        ),
+        Patch(
+            facecolor="tab:blue",
+            label="Non-Schengen wide-body"
+        ),
+        Patch(
+            facecolor="tab:orange",
+            label="Non-Schengen narrow-body"
+        ),
+        Patch(
+            facecolor="tab:red",
+            label="Schengen wide-body"
+        ),
+        Patch(
+            facecolor="tab:green",
+            label="Schengen narrow-body"
+        )
+    ]
+
+    plt.legend(
+        handles=legend_handles,
+        fontsize=8
+    )
+
+    plt.tight_layout()
+
+    plt.savefig(
+        filename,
+        dpi=300
+    )
+
+    plt.close()
+
+
 
 
 # ============================================================
@@ -496,6 +927,9 @@ if __name__ == "__main__":
 
     elif ANALYSIS == "transfer":
         run_transfer_sensitivity()
+
+    elif ANALYSIS == "gate":
+        run_gate_sensitivity()
 
     else:
         raise ValueError(f"Unknown analysis: {ANALYSIS}")

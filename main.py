@@ -23,7 +23,15 @@ if "--transfer-percentage" in sys.argv:
 
     if not 0 <= TRANSFER_PERCENTAGE <= 100:
         raise ValueError("Transfer percentage must be between 0 and 100")
+# Inoperable gate sensitivity parameter
+CLOSED_GATE = 0
 
+if "--closed-gate" in sys.argv:
+    idx = sys.argv.index("--closed-gate")
+    CLOSED_GATE = int(sys.argv[idx + 1])
+
+if not 0 <= CLOSED_GATE <= 22:
+    raise ValueError("Closed gate must be between 0 and 22")
 
 random.seed(seed)
 
@@ -116,6 +124,9 @@ gate_data = {
 
 gate_data['R'] = ('remote', 'wide')
 
+# Remove the inoperable contact gate
+if CLOSED_GATE != 0:
+    del gate_data[CLOSED_GATE]
 
 gates, gate_zone, gate_size = multidict(gate_data)
 
