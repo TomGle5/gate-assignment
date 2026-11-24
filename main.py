@@ -7,11 +7,22 @@ from gurobipy import *
 from DistanceMatrix import dist
 
 #random.seed(42)
-n_aircraft = int(sys.argv[1]) if len(sys.argv) > 1 else 100
-seed = int(sys.argv[2]) if len(sys.argv) > 2 else 42
+n_aircraft = int(sys.argv[1]) if len(sys.argv) > 1 else 22
+seed = int(sys.argv[2]) if len(sys.argv) > 2 else 51
 
 #printing the gant chart
 GENERATE_GANTT = "--gantt" in sys.argv
+#GENERATE_GANTT = True
+
+#fixed transfer percentage (if =None, model will use the random transfer percentages)
+TRANSFER_PERCENTAGE = None
+
+if "--transfer-percentage" in sys.argv:
+    idx = sys.argv.index("--transfer-percentage")
+    TRANSFER_PERCENTAGE = float(sys.argv[idx + 1])
+
+    if not 0 <= TRANSFER_PERCENTAGE <= 100:
+        raise ValueError("Transfer percentage must be between 0 and 100")
 
 
 random.seed(seed)
@@ -32,7 +43,8 @@ aircraft = list(range(1, n_aircraft + 1))
 # SCHEDULE GENERATION - CONTROLLED RANDOMIZATION
 # ============================================================
 
-analysis_period = 1020
+#analysis_period = 1020  #6am-11pm
+analysis_period = 120    #6am-4:30pm 
 
 arrival = {}
 aircraft_size = {}
@@ -144,11 +156,19 @@ for i in aircraft:
     rng = random.Random(seed * 100000 + i + 10000000)
     if aircraft_size[i] == ['wide']:
         P_arr[i] = rng.randint(100, 300)
-        cnx_pct_plan[i] = rng.randint(40, 80)/100
-
-    else: 
+    else:
         P_arr[i] = rng.randint(50, 180)
-        cnx_pct_plan[i] = rng.randint(20, 70)/100
+
+    if TRANSFER_PERCENTAGE is None:
+        #Original random transfer percentages
+        if aircraft_size[i] == ['wide']:
+            cnx_pct_plan[i] = rng.randint(40, 80) / 100
+        else:
+            cnx_pct_plan[i] = rng.randint(20, 70) / 100
+
+    else:
+        #Fixed percentage for sensitivity analysis
+        cnx_pct_plan[i] = TRANSFER_PERCENTAGE / 100
 
     cnx_pax_arr_plan[i] = math.floor(P_arr[i] * cnx_pct_plan[i])
     Pi0[i] = P_arr[i] - cnx_pax_arr_plan[i]
@@ -218,13 +238,14 @@ for i in aircraft:
 A_inc = {i: [] for i in aircraft}
 for idx, i in enumerate(A_sorted):
     for j in A_sorted[:idx]:
-        if departure[j] >= arrival[i]:
+        if departure[j] > arrival[i]:           #changed it from >=
             A_inc[i].append(j)
 
 # Build model
 model = Model('GAP')
 
-x = model.addVars(aircraft, gates, vtype=GRB.BINARY, name='x')
+#x = model.addVars(aircraft, gates, vtype=GRB.BINARY, name='x')     RemUNNVar
+x = model.addVars([(i, g) for i in aircraft for g in G_i[i]],vtype=GRB.BINARY,name="x")
 
 # (2) each aircraft assigned to exactly one allowed gate
 for i in aircraft:
@@ -299,28 +320,18 @@ model.optimize()
 
 if model.SolCount > 0:
 
-    # Total passenger movements
-    total_passengers = (
-        sum(P0i.values())
-        + sum(Pi0.values())
-        + sum(Pij.values())
-    )
+    #Total passenger movements
+    total_passengers = (sum(P0i.values()) + sum(Pi0.values()) + sum(Pij.values()))
+
+    actual_transfer_percentage = (100 * sum(Pij.values()) / sum(P_arr.values()) if sum(P_arr.values()) > 0 else 0)
 
     # Average walking distance per passenger movement
-    objective_per_passenger = (
-        model.ObjVal / total_passengers
-        if total_passengers > 0 else 0
-    )
+    objective_per_passenger = (model.ObjVal / total_passengers if total_passengers > 0 else 0)
 
     # Number of aircraft assigned to the remote apron
-    apron_aircraft = sum(
-        1 for i in aircraft
-        if x[i, "R"].X > 0.5
-    )
+    apron_aircraft = sum(1 for i in aircraft if x[i, "R"].X > 0.5)
 
-    apron_percentage = (
-        100 * apron_aircraft / n_aircraft
-    )
+    apron_percentage = (100 * apron_aircraft / n_aircraft)
 
     # Solver statistics
     runtime = model.Runtime
@@ -334,7 +345,8 @@ if model.SolCount > 0:
         f"{apron_percentage},"
         f"{runtime},"
         f"{mip_gap},"
-        f"{status}"
+        f"{status},"
+        f"{actual_transfer_percentage}"
     )
 
 else:
@@ -449,8 +461,14 @@ def plot_gantt(A, G, x, arrival, departure):
     # --- Step 3: draw bars ---
     for g in G:
         for i in A:
+            # if x[i, g].X <= 0.5:
+            #     continue
+
+            if (i, g) not in x:
+                continue
             if x[i, g].X <= 0.5:
                 continue
+
             ac_cat_tuple = (aircraft_size[i][0], aircraft_zone[i])
 
             if g == "R":
