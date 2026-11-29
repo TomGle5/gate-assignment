@@ -12,6 +12,9 @@ seed = int(sys.argv[2]) if len(sys.argv) > 2 else 51
 
 #printing the gant chart
 GENERATE_GANTT = "--gantt" in sys.argv
+
+# print schedule, valid connections and passenger flows (for checking/debugging)
+PRINT_SCHEDULE = "--print-schedule" in sys.argv
 #GENERATE_GANTT = True
 
 #fixed transfer percentage (if =None, model will use the random transfer percentages)
@@ -32,6 +35,16 @@ if "--closed-gate" in sys.argv:
 
 if not 0 <= CLOSED_GATE <= 22:
     raise ValueError("Closed gate must be between 0 and 22")
+
+# Minimum connecting time sensitivity parameter [min]
+MCT = 40  # default (baseline)
+
+if "--mct" in sys.argv:
+    idx = sys.argv.index("--mct")
+    MCT = float(sys.argv[idx + 1])
+
+    if MCT < 0:
+        raise ValueError("MCT must be non-negative")
 
 random.seed(seed)
 
@@ -148,7 +161,7 @@ Dgg = {(g1, g2): dist[g1][g2] for g1 in gates for g2 in gates}
 # Pij = {(i, j): random.randint(0, 50) for i in aircraft for j in aircraft if i != j}  # i -> j transfers
 
 # Passenger flows
-mct = 40  # minimum connecting time
+mct = MCT  # minimum connecting time (default 40, set with --mct)
 P_arr = {}  # passengers arriving on each ac
 cnx_pct_plan = {}  # 'planned' pct of arriving pax cnx to another flt
 cnx_pax_arr_plan = {}  # 'planned' no of arr pax cnx to another flt
@@ -221,6 +234,30 @@ cnx_pax_arr_actual = {  # total pax per arr ac who cnx to another flt
 }
 
 cnx_pct_actual = {i: cnx_pax_arr_actual[i]/P_arr[i] for i in aircraft}
+
+if PRINT_SCHEDULE:
+    print("\n" + "=" * 100)
+    print(f"SCHEDULE AND VALID CONNECTIONS  |  aircraft={n_aircraft}  seed={seed}  MCT={mct} min")
+    print("=" * 100)
+    print(f"{'AC':<4}{'Size':<8}{'Zone':<14}{'Arr':>5}{'Dep':>6}{'Turn':>6}{'P_arr':>7}{'Cnx plan':>10}  "
+          f"{'#valid':>6}  Valid connecting departures (flight: dep time)")
+
+    for i in A_sorted:
+        valid_txt = ", ".join(f"{j}:{departure[j]}" for j in sorted(valid_connections[i], key=lambda j: departure[j]))
+        print(f"{i:<4}{aircraft_size[i][0]:<8}{aircraft_zone[i]:<14}{arrival[i]:>5}{departure[i]:>6}"
+              f"{turnaround[i]:>6}{P_arr[i]:>7}{cnx_pax_arr_plan[i]:>10}  {len(valid_connections[i]):>6}  {valid_txt}")
+
+    print("\nTRANSFER FLOWS Pij (arriving flight -> departing flight : passengers)")
+    for i in A_sorted:
+        flows = [(j, Pij[(i, j)]) for j in aircraft if Pij[(i, j)] > 0]
+        flow_txt = ", ".join(f"{j}:{n}" for j, n in flows)
+        print(f"  {i:>3} -> {flow_txt if flow_txt else '(none)'}")
+
+    n_valid_pairs = sum(len(v) for v in valid_connections.values())
+    pij_checksum = sum(n * (i * 1000 + j) for (i, j), n in Pij.items())
+    print(f"\nCHECK: MCT={mct}  valid_connection_pairs={n_valid_pairs}  "
+          f"total_transfer_pax={sum(Pij.values())}  Pij_checksum={pij_checksum}")
+    print("=" * 100 + "\n")
 
 P0i = {}
 for i in aircraft:
@@ -527,7 +564,7 @@ def plot_gantt(A, G, x, arrival, departure):
               loc='upper left', bbox_to_anchor=(1.01, 1))
 
     plt.tight_layout(rect=[0, 0, 0.85, 1])
-    plt.savefig(f"Gantt_{n_aircraft}_aircraft_seed_{seed}.png",dpi=300,bbox_inches="tight")
+    plt.savefig(f"Gantt_{n_aircraft}_aircraft_seed_{seed}_mct_{mct:g}.png",dpi=300,bbox_inches="tight")
 
     plt.close()
     #plt.show()

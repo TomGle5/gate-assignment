@@ -22,7 +22,7 @@ NUMBER_OF_SEEDS = 10        #10
 FIRST_SEED = 42             #42
 
 #For transfer volume analysis
-ANALYSIS = "gate"       # "aircraft" or "transfer" or "gate"
+ANALYSIS = "mct"        # "aircraft" or "transfer" or "gate" or "mct" or "mct_debug"
 
 TRANSFER_PERCENTAGES = [0,10,20,30,40,50,60,70,80,90,100] #[20, 30, 40, 50, 60, 70, 80]         #range of volume fractions
 TRANSFER_AIRCRAFT_COUNT = 22                                #took equal to contact gates
@@ -30,6 +30,10 @@ TRANSFER_AIRCRAFT_COUNT = 22                                #took equal to conta
 #Inoperable gate sensitivity
 CLOSED_GATES = list(range(0, 23))
 GATE_AIRCRAFT_COUNT = 22                                    #took equal to contact gates (baseline)
+
+# MCT analysis
+MCT_VALUES = [30, 35, 40, 45, 50]                           # minimum connecting times [min]
+MCT_AIRCRAFT_COUNT = 22                                     #took equal to contact gates (baseline)
 
 # Only include solutions meeting this relative gap
 MAX_ACCEPTED_GAP = 0.01
@@ -568,6 +572,245 @@ def run_gate_sensitivity():
 
 
 # ============================================================
+# MINIMUM CONNECTING TIME (MCT) SENSITIVITY
+# ============================================================
+
+def run_mct_sensitivity():
+
+    results = []
+
+    raw_file = PROJECT_FOLDER / "Sensitivity_MCT_Raw.csv"
+    summary_file = PROJECT_FOLDER / "Sensitivity_MCT_Summary.csv"
+
+    walking_graph = PROJECT_FOLDER / "Sensitivity_MCT_Walking.png"
+    apron_graph = PROJECT_FOLDER / "Sensitivity_MCT_Apron.png"
+    runtime_graph = PROJECT_FOLDER / "Sensitivity_MCT_Runtime.png"
+
+    seeds = range(FIRST_SEED, FIRST_SEED + NUMBER_OF_SEEDS)
+    total_runs = len(MCT_VALUES) * NUMBER_OF_SEEDS
+
+    run_number = 0
+
+    # --------------------------------------------------------
+    # RUN ALL SCENARIOS
+    # --------------------------------------------------------
+
+    for mct in MCT_VALUES:
+
+        for seed in seeds:
+
+            run_number += 1
+
+            print(
+                f"Run {run_number}/{total_runs}: "
+                f"MCT {mct} min, seed {seed}",
+                flush=True
+            )
+
+            result = run_scenario(
+                MCT_AIRCRAFT_COUNT,
+                seed,
+                extra_args=[
+                    "--mct",
+                    str(mct)
+                ]
+            )
+
+            if result is not None:
+
+                result["MCT"] = mct
+                results.append(result)
+
+                # Save after each successful run
+                pd.DataFrame(results).to_csv(
+                    raw_file,
+                    index=False
+                )
+
+    if not results:
+        print("No results collected.")
+        return
+
+    raw_data = pd.DataFrame(results)
+
+    # --------------------------------------------------------
+    # FILTER SOLUTIONS
+    # --------------------------------------------------------
+
+    accepted_data = raw_data[
+        raw_data["MIP Gap"] <= MAX_ACCEPTED_GAP
+    ].copy()
+
+    if accepted_data.empty:
+        print("No solutions met the MIP gap criterion.")
+        return
+
+    # --------------------------------------------------------
+    # CALCULATE SUMMARY STATISTICS
+    # --------------------------------------------------------
+
+    summary = accepted_data.groupby(
+        "MCT"
+    ).agg(
+        Mean_Walking=("Walking distance", "mean"),
+        Min_Walking=("Walking distance", "min"),
+        Max_Walking=("Walking distance", "max"),
+
+        Mean_Apron=("Apron usage", "mean"),
+        Min_Apron=("Apron usage", "min"),
+        Max_Apron=("Apron usage", "max"),
+
+        Mean_Runtime=("Runtime", "mean"),
+        Min_Runtime=("Runtime", "min"),
+        Max_Runtime=("Runtime", "max"),
+
+        Mean_Actual_Transfer=(
+            "Actual transfer percentage", "mean"
+        ),
+
+        Number_of_Runs=("Seed", "count")
+    ).reset_index()
+
+    summary.to_csv(summary_file, index=False)
+
+    # --------------------------------------------------------
+    # GRAPH 1: OBJECTIVE FUNCTION
+    # --------------------------------------------------------
+
+    plot_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Walking",
+        "Min_Walking",
+        "Max_Walking",
+        "Walking distance",
+        "Walking distance per passenger [m]",
+        f"Objective Function for Minimum Connecting Time for {MCT_AIRCRAFT_COUNT} Aircraft",
+        walking_graph,
+        x_column="MCT",
+        xlabel="Minimum connecting time [min]",
+        xtick_values=MCT_VALUES
+    )
+
+    # --------------------------------------------------------
+    # GRAPH 2: APRON USAGE
+    # --------------------------------------------------------
+
+    plot_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Apron",
+        "Min_Apron",
+        "Max_Apron",
+        "Apron usage",
+        "Apron Fraction [%]",
+        f"Apron Allocation for Minimum Connecting Time for {MCT_AIRCRAFT_COUNT} Aircraft",
+        apron_graph,
+        x_column="MCT",
+        xlabel="Minimum connecting time [min]",
+        xtick_values=MCT_VALUES
+    )
+
+    # --------------------------------------------------------
+    # GRAPH 3: RUNTIME
+    # --------------------------------------------------------
+
+    plot_sensitivity(
+        summary,
+        accepted_data,
+        "Mean_Runtime",
+        "Min_Runtime",
+        "Max_Runtime",
+        "Runtime",
+        "Solver Runtime [s]",
+        f"Computational Effort for Minimum Connecting Time for {MCT_AIRCRAFT_COUNT} Aircraft",
+        runtime_graph,
+        x_column="MCT",
+        xlabel="Minimum connecting time [min]",
+        xtick_values=MCT_VALUES
+    )
+
+    # --------------------------------------------------------
+    # PRINT RESULTS
+    # --------------------------------------------------------
+
+    print("\nMCT sensitivity analysis completed.")
+    print("\nSummary statistics:")
+    print(summary.to_string(index=False))
+
+    print("\nFiles saved:")
+    print(raw_file)
+    print(summary_file)
+    print(walking_graph)
+    print(apron_graph)
+    print(runtime_graph)
+
+    incomplete = summary[
+        summary["Number_of_Runs"] < NUMBER_OF_SEEDS
+    ]
+
+    if not incomplete.empty:
+        print(
+            "\nWARNING: Some MCT values have "
+            "fewer accepted runs than requested."
+        )
+        print(
+            incomplete[
+                ["MCT", "Number_of_Runs"]
+            ].to_string(index=False)
+        )
+
+
+# ============================================================
+# MCT DEBUG: SCHEDULE, VALID CONNECTIONS AND GANTT PER MCT
+# ============================================================
+
+def run_mct_debug(seed=FIRST_SEED):
+    """Run one seed for every MCT value. Saves the printed schedule /
+    valid connections / passenger flows to MCT_Debug_<mct>.txt and a Gantt
+    chart per MCT, then prints a comparison of the passenger flows."""
+
+    print(f"MCT debug run: {MCT_AIRCRAFT_COUNT} aircraft, seed {seed}\n")
+
+    checks = []
+
+    for mct in MCT_VALUES:
+
+        command = [
+            sys.executable, str(MAIN_FILE),
+            str(MCT_AIRCRAFT_COUNT), str(seed),
+            "--mct", str(mct),
+            "--print-schedule",
+            "--gantt"
+        ]
+
+        completed = subprocess.run(command, cwd=PROJECT_FOLDER, capture_output=True, text=True)
+
+        out_file = PROJECT_FOLDER / f"MCT_Debug_{mct}.txt"
+        out_file.write_text(completed.stdout)
+
+        if completed.returncode != 0:
+            print(f"ERROR for MCT {mct}:")
+            print(completed.stderr[-2000:])
+            continue
+
+        check_line = next((l for l in completed.stdout.splitlines() if l.startswith("CHECK:")), None)
+        result_line = next((l for l in completed.stdout.splitlines() if l.startswith("RESULT,")), None)
+
+        if check_line is None:
+            print(f"MCT {mct}: no CHECK line found - main.py probably does not "
+                  f"have the --print-schedule option (old version?)")
+            continue
+
+        walking = result_line.split(",")[2] if result_line else "n/a"
+        print(f"{check_line}  walking={walking}")
+        checks.append(check_line)
+
+    print("\nFull printouts saved as MCT_Debug_<mct>.txt, Gantt charts as "
+          f"Gantt_{MCT_AIRCRAFT_COUNT}_aircraft_seed_{seed}_mct_<mct>.png")
+
+
+# ============================================================
 # PLOTTING
 # ============================================================
 
@@ -622,6 +865,10 @@ def plot_sensitivity(data, raw_data, mean_column, min_column, max_column, raw_co
 
     if x_column == "Planned transfer percentage":
         plt.xlim(-5, 105)
+
+    elif x_column == "MCT":
+        step = (max(xtick_values) - min(xtick_values)) / max(len(xtick_values) - 1, 1)
+        plt.xlim(min(xtick_values) - step / 2, max(xtick_values) + step / 2)
 
     else:
         plt.xlim(FIRST_AIRCRAFT_COUNT - AIRCRAFT_STEP, LAST_AIRCRAFT_COUNT + AIRCRAFT_STEP)
@@ -930,6 +1177,12 @@ if __name__ == "__main__":
 
     elif ANALYSIS == "gate":
         run_gate_sensitivity()
+
+    elif ANALYSIS == "mct":
+        run_mct_sensitivity()
+
+    elif ANALYSIS == "mct_debug":
+        run_mct_debug()
 
     else:
         raise ValueError(f"Unknown analysis: {ANALYSIS}")
