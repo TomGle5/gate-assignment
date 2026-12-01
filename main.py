@@ -3,11 +3,12 @@ import math
 import random
 import csv
 import sys
+import json
 from gurobipy import *
 from DistanceMatrix import dist
 
 #random.seed(42)
-n_aircraft = int(sys.argv[1]) if len(sys.argv) > 1 else 22
+n_aircraft = int(sys.argv[1]) if len(sys.argv) > 1 else 50
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 51
 
 #printing the gant chart
@@ -23,6 +24,7 @@ if "--transfer-percentage" in sys.argv:
 
     if not 0 <= TRANSFER_PERCENTAGE <= 100:
         raise ValueError("Transfer percentage must be between 0 and 100")
+    
 # Inoperable gate sensitivity parameter
 CLOSED_GATE = 0
 
@@ -32,6 +34,21 @@ if "--closed-gate" in sys.argv:
 
 if not 0 <= CLOSED_GATE <= 22:
     raise ValueError("Closed gate must be between 0 and 22")
+
+#flight delay sensitvity parameter
+DELAY_TIME = 0
+DELAY_FRACTION = 0.30
+
+DELAY_ANALYSIS = "--delay-time" in sys.argv
+
+if DELAY_ANALYSIS:
+    idx = sys.argv.index("--delay-time")
+    DELAY_TIME = int(sys.argv[idx + 1])
+
+if DELAY_TIME < 0:
+    raise ValueError("Delay time must be non-negative")
+
+
 
 random.seed(seed)
 
@@ -244,6 +261,132 @@ for i in aircraft:
 # for i in aircraft:
 #     print(i, aircraft_size[i], aircraft_zone[i], G_i[i])
 
+# ============================================================
+# FLIGHT DELAY GENERATION
+# ============================================================
+
+# Preserve the original flight schedule
+original_arrival = arrival.copy()
+original_departure = departure.copy()
+
+# Store delay information for each aircraft
+aircraft_delays = {i: 0 for i in aircraft}
+delay_type = {i: "None" for i in aircraft}
+
+if DELAY_ANALYSIS:
+
+    # Independent random generator for flight delays
+    delay_rng = random.Random(seed + 20000000)
+
+    # Select approximately 30% of aircraft
+    number_delayed = round(DELAY_FRACTION * n_aircraft)
+
+    delayed_aircraft = delay_rng.sample(
+        list(aircraft),
+        number_delayed
+    )
+
+    # Divide selected aircraft into three categories
+    n_arrival = number_delayed // 3
+    n_departure = number_delayed // 3
+
+    arrival_delayed = delayed_aircraft[:n_arrival]
+
+    departure_delayed = delayed_aircraft[
+        n_arrival:n_arrival + n_departure
+    ]
+
+    combined_delayed = delayed_aircraft[
+        n_arrival + n_departure:
+    ]
+
+    # Generate a fixed random multiplier for each aircraft
+    delay_multipliers = {
+        i: delay_rng.uniform(0.0, 1.0)
+        for i in delayed_aircraft
+    }
+
+    # Scale individual delays with the maximum delay
+    for i in delayed_aircraft:
+
+        if DELAY_TIME > 0:
+            aircraft_delays[i] = max(
+                1,
+                round(DELAY_TIME * delay_multipliers[i])
+            )
+
+    # --------------------------------------------------------
+    # ARRIVAL DELAYS
+    # --------------------------------------------------------
+
+    for i in arrival_delayed:
+
+        delay_type[i] = "Arrival"
+
+        arrival[i] += aircraft_delays[i]
+
+        if aircraft_size[i] == ["wide"]:
+            min_turnaround = 60
+        else:
+            min_turnaround = 30
+
+        departure[i] = max(
+            original_departure[i],
+            arrival[i] + min_turnaround
+        )
+
+        turnaround[i] = departure[i] - arrival[i]
+
+    # --------------------------------------------------------
+    # DEPARTURE DELAYS
+    # --------------------------------------------------------
+
+    for i in departure_delayed:
+
+        delay_type[i] = "Departure"
+
+        departure[i] += aircraft_delays[i]
+
+        turnaround[i] = departure[i] - arrival[i]
+
+    # --------------------------------------------------------
+    # COMBINED ARRIVAL AND DEPARTURE DELAYS
+    # --------------------------------------------------------
+
+    for i in combined_delayed:
+
+        delay_type[i] = "Combined"
+
+        arrival[i] += aircraft_delays[i]
+        departure[i] += aircraft_delays[i]
+
+        turnaround[i] = departure[i] - arrival[i]
+
+    # Sort aircraft according to updated arrival times
+    A_sorted = sorted(
+        aircraft,
+        key=lambda i: arrival[i]
+    )
+
+# ------------------------------------------------------------
+# TRANSFER CONNECTIONS AFFECTED BY FLIGHT DELAYS
+# ------------------------------------------------------------
+
+total_transfer_passengers = sum(Pij.values())
+
+affected_transfer_passengers = sum(
+    passengers
+    for (i, j), passengers in Pij.items()
+    if departure[j] - arrival[i] < mct
+)
+
+affected_transfer_percentage = (
+    100 * affected_transfer_passengers
+    / total_transfer_passengers
+    if total_transfer_passengers > 0
+    else 0.0
+)
+
 # A_inc time incompatibility sets
 
 A_inc = {i: [] for i in aircraft}
@@ -251,6 +394,74 @@ for idx, i in enumerate(A_sorted):
     for j in A_sorted[:idx]:
         if departure[j] > arrival[i]:           #changed it from >=
             A_inc[i].append(j)
+
+# ============================================================
+# MODEL SIZE STATISTICS
+# ============================================================
+
+transfer_pairs = [
+    (i, j)
+    for i, j in itertools.combinations(aircraft, 2)
+    if Pij.get((i, j), 0) + Pij.get((j, i), 0) > 0
+]
+
+# Decision variables
+n_x = sum(len(G_i[i]) for i in aircraft)
+
+n_y = sum(
+    len(G_i[i]) * len(G_i[j])
+    for i, j in transfer_pairs
+)
+
+n_variables = n_x + n_y
+
+# Assignment constraints (C1)
+n_c1 = len(aircraft)
+
+# Gate incompatibility constraints (C2)
+n_c2 = sum(
+    len((set(G_i[i]) & set(G_i[j])) - {"R"})
+    for i in aircraft
+    for j in A_inc[i]
+)
+
+# Linearisation constraints (C3-C5)
+n_linearisation = 3 * n_y
+
+# Aggregation constraints (C6-C7)
+n_aggregation = sum(
+    len(G_i[i]) + len(G_i[j])
+    for i, j in transfer_pairs
+)
+
+n_constraints = (
+    n_c1
+    + n_c2
+    + n_linearisation
+    + n_aggregation
+)
+
+model_statistics = {
+    "Assignment variables": n_x,
+    "Auxiliary variables": n_y,
+    "Total variables": n_variables,
+    "Transfer pairs": len(transfer_pairs),
+    "Gate incompatibility constraints": n_c2,
+    "Total constraints": n_constraints,
+    "Actual transfer share": (
+        100 * sum(Pij.values()) / sum(P_arr.values())
+    ),
+    "Planned transfer share": (
+        100 * sum(cnx_pax_arr_plan.values())
+        / sum(P_arr.values())
+    )
+}
+
+print("MODEL_SIZE," + json.dumps(model_statistics))
+
+if "--model-size-only" in sys.argv:
+    sys.exit(0)
+
 
 # Build model
 model = Model('GAP')
@@ -280,8 +491,8 @@ for i in aircraft:
 #             model.addConstr(y[i, g1, j, g2] <= x[i, g1])
 #             model.addConstr(y[i, g1, j, g2] <= x[j, g2])
 # Only iterate over pairs with actual transfer flow
-transfer_pairs = [(i, j) for i, j in itertools.combinations(aircraft, 2)
-                  if Pij.get((i,j), 0) + Pij.get((j,i), 0) > 0]
+# transfer_pairs = [(i, j) for i, j in itertools.combinations(aircraft, 2)
+#                   if Pij.get((i,j), 0) + Pij.get((j,i), 0) > 0]
 
 y = {}
 for i, j in transfer_pairs:
@@ -327,6 +538,11 @@ model.Params.OutputFlag = 0
 # model.Params.TimeLimit = 300
 # model.Params.MIPGap = 0.01
 
+model.update()
+
+assert model.NumVars == n_variables
+assert model.NumConstrs == n_constraints
+
 model.optimize()
 
 if model.SolCount > 0:
@@ -344,6 +560,47 @@ if model.SolCount > 0:
 
     apron_percentage = (100 * apron_aircraft / n_aircraft)
 
+    originating_pax = sum(P0i.values())
+    terminating_pax = sum(Pi0.values())
+    transfer_pax = sum(Pij.values())
+
+    total_departing_pax = originating_pax + transfer_pax
+
+    apron_departing_pax = sum(
+        P0i[i] + cnx_pax_dep[i]
+        for i in aircraft
+        if x[i, "R"].X > 0.5
+    )
+
+    contact_departing_pax = (
+        total_departing_pax - apron_departing_pax
+    )
+
+    print("\nREFERENCE SCENARIO RESULTS")
+    print("-" * 50)
+
+    print(f"Originating passengers: {originating_pax}")
+    print(f"Terminating passengers: {terminating_pax}")
+    print(f"Transfer passengers: {transfer_pax}")
+
+    print(f"Total passenger movements: "
+        f"{originating_pax + terminating_pax + transfer_pax}")
+
+    print(f"Total departing passengers: {total_departing_pax}")
+    print(f"Contact gate departing passengers: {contact_departing_pax}")
+    print(f"Remote apron departing passengers: {apron_departing_pax}")
+
+    print(f"Remote apron passenger share: "
+        f"{100 * apron_departing_pax / total_departing_pax:.2f}%")
+
+    print(f"Objective function value: {model.ObjVal:.2f}")
+    print(f"Decision variables: {model.NumVars}")
+    print(f"Constraints: {model.NumConstrs}")
+    print(f"Runtime: {model.Runtime:.2f} s")
+    print(f"MIP gap: {100 * model.MIPGap:.6f}%")
+
+    print("-" * 50)
+
     # Solver statistics
     runtime = model.Runtime
     mip_gap = model.MIPGap
@@ -359,6 +616,45 @@ if model.SolCount > 0:
         f"{status},"
         f"{actual_transfer_percentage}"
     )
+
+    # --------------------------------------------------------
+    # ADDITIONAL OUTPUT FOR DELAY SENSITIVITY
+    # --------------------------------------------------------
+
+    if DELAY_ANALYSIS:
+
+        flight_information = []
+
+        for i in aircraft:
+
+            assigned_gate = next(
+                g for g in G_i[i]
+                if x[i, g].X > 0.5
+            )
+
+            flight_information.append({
+                "Aircraft": int(i),
+                "Gate": str(assigned_gate),
+                "Original arrival": int(original_arrival[i]),
+                "Original departure": int(original_departure[i]),
+                "Arrival": int(arrival[i]),
+                "Departure": int(departure[i]),
+                "Size": aircraft_size[i][0],
+                "Zone": aircraft_zone[i],
+                "Delay": int(aircraft_delays[i]),
+                "Delay type": delay_type[i]
+            })
+
+        delay_information = {
+            "Affected transfer percentage":
+                affected_transfer_percentage,
+            "Flights": flight_information
+        }
+
+        print(
+            "DELAY_RESULT,"
+            + json.dumps(delay_information)
+        )
 
 else:
     print(f"NO_SOLUTION,{n_aircraft}")

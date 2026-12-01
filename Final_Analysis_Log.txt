@@ -1,0 +1,9 @@
+Aircraft: original transfer share unavailable; matching by parameter and seed only
+Aircraft: 210 matched runs; max gap [%] = 0.009957
+Aircraft variables/runtime correlation: 0.4979
+Transfer: 110 matched runs; max gap [%] = 0.009896
+Transfer auxiliary variables/runtime correlation: 0.6807
+Gate: 230 matched runs; max gap [%] = 0.009922
+Gate negative objective changes: 5; below baseline lower bound: 0
+Delay: 130 matched runs; max gap [%] = 0.009962
+Delay paired C2 change/objective change correlation: 0.6419
