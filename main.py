@@ -50,6 +50,12 @@ if DELAY_TIME < 0:
 
 
 
+MCT = 40
+if "--mct" in sys.argv:
+    MCT = float(sys.argv[sys.argv.index("--mct") + 1])
+if not math.isfinite(MCT) or MCT < 0:
+    raise ValueError("MCT must be finite and non-negative")
+
 random.seed(seed)
 
 aircraft = list(range(1, n_aircraft + 1))
@@ -69,7 +75,7 @@ aircraft = list(range(1, n_aircraft + 1))
 # ============================================================
 
 #analysis_period = 1020  #6am-11pm
-analysis_period = 120    #6am-4:30pm 
+analysis_period = 120  # Arrival generation window [min] 
 
 arrival = {}
 aircraft_size = {}
@@ -165,7 +171,7 @@ Dgg = {(g1, g2): dist[g1][g2] for g1 in gates for g2 in gates}
 # Pij = {(i, j): random.randint(0, 50) for i in aircraft for j in aircraft if i != j}  # i -> j transfers
 
 # Passenger flows
-mct = 40  # minimum connecting time
+mct = MCT  # minimum connecting time
 P_arr = {}  # passengers arriving on each ac
 cnx_pct_plan = {}  # 'planned' pct of arriving pax cnx to another flt
 cnx_pax_arr_plan = {}  # 'planned' no of arr pax cnx to another flt
