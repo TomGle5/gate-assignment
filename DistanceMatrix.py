@@ -1,4 +1,6 @@
-# Variable from Excel cell C30
+# Airport distance matrix for the gate assignment optimisation model.
+
+# Additional efffective walking distance associated with remote apron allocation [m].
 d = 2000
 
 # Distance matrix
@@ -37,8 +39,7 @@ distance_matrix = [
      87+d,134+d,181+d,228+d,275+d,280+d,280+d,275+d,228+d,181+d,134+d,87+d,2*d+20]
 ]
 # easier retrieval
-dist = {
-    nodes[i]: {
+dist = {nodes[i]: {
         nodes[j]: distance_matrix[i][j]
         for j in range(len(nodes))
     }
