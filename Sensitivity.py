@@ -21,7 +21,7 @@ MAIN_FILE = PROJECT_FOLDER / "main.py"
 # Select sensitivity analysis
 ANALYSIS = "help"  # aircraft, transfer, mct, gate, delay, model_size, postprocess, help
 
-# Random seeds usd for all sensitivity analyses (42-51)
+# Random seeds used for all sensitivity analyses (42-51)
 NUMBER_OF_SEEDS = 10
 FIRST_SEED = 42
 
@@ -106,7 +106,7 @@ def run_scenario(number_of_aircraft, seed, extra_args=None):
 
             reported_aircraft = int(fields[1])
 
-            # Verify the expected result format
+            # Verify the aircraft population
             if reported_aircraft != number_of_aircraft:
                 raise ValueError("Aircraft count mismatch")
 
@@ -398,6 +398,7 @@ def run_gate_sensitivity():
 # IDENTIFY GATE CONFLICTS
 # ============================================================
 def identify_gate_conflicts(baseline_flights, delayed_flights):
+    # Store the original gate assignment of each aircraft
     baseline_gates = {flight["Aircraft"]: flight["Gate"] for flight in baseline_flights}
     conflicts = []
 
@@ -422,7 +423,7 @@ def identify_gate_conflicts(baseline_flights, delayed_flights):
             overlap_start = max(flight_i["Arrival"], flight_j["Arrival"])
             overlap_end = min(flight_i["Departure"], flight_j["Departure"])
 
-            # A conflict occurs when the occupancy periods overlap (same times are accepted)
+            # A conflict occurs when the occupancy periods overlap
             if overlap_start < overlap_end:
                 conflicts.append({
                     "Aircraft i": i,
@@ -1243,6 +1244,8 @@ def collect_model_sizes():
     # --------------------------------------------------------
     data = pd.DataFrame(rows)
     data.to_csv(PROJECT_FOLDER / 'Model_Size_Reconstructed.csv', index=False)
+
+    # Retain separate MCT files for compatibility with existing results 
     mct = data[data.Analysis == 'MCT'].rename(columns={
         'Parameter': 'MCT',
         'x': 'Assignment_Variables', 'y': 'Auxiliary_Variables',
@@ -1483,7 +1486,7 @@ def postprocess_results():
             log(f'{name}: SKIPPED — {exc}')
 
     # --------------------------------------------------------
-    # LEXPORT POST-PROCESSING LOG
+    # EXPORT POST-PROCESSING LOG
     # --------------------------------------------------------
     (folder/'Final_Analysis_Log.txt').write_text('\n'.join(messages),encoding='utf-8')
     print('Analysis finished. Check Final_Analysis_Log.txt for skipped analyses.')
@@ -1492,7 +1495,7 @@ def postprocess_results():
 # RELATIVE CHANGE IN C2 CONSTRAINTS
 # ============================================================
 def plot_relative_c2():
-    # # Load combined flight delay and model-size results
+    # Load combined flight delay and model-size results
     raw_data = pd.read_csv(PROJECT_FOLDER / "Final_Delay_Merged.csv")
 
     # Only include accepted solutions
