@@ -3,6 +3,7 @@ Aircraft: 210 matched runs; max gap [%] = 0.009957
 Aircraft variables/runtime correlation: 0.4979
 Transfer: 110 matched runs; max gap [%] = 0.009896
 Transfer auxiliary variables/runtime correlation: 0.6807
+MCT: 50 matched runs; max gap [%] = 0.009976
 Gate: 230 matched runs; max gap [%] = 0.009922
 Gate negative objective changes: 5; below baseline lower bound: 0
 Delay: 130 matched runs; max gap [%] = 0.009962
