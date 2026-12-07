@@ -139,17 +139,17 @@ P0i = {1: 0, 2: 1}
 # #         j = random.choice(aircraft)
 # #         Pij[(i, j)] += 1
 
-# cnx_pax_dep = {  # total pax per dep ac who have cnx'd from another flt
-#     j: sum(Pij[(i, j)] for i in aircraft)
-#     for j in aircraft
-# } 
+cnx_pax_dep = {  # total pax per dep ac who have cnx'd from another flt
+    j: sum(Pij[(i, j)] for i in aircraft)
+    for j in aircraft
+} 
 
-# cnx_pax_arr_actual = {  # total pax per arr ac who cnx to another flt
-#     i: sum(Pij[(i, j)] for j in aircraft)
-#     for i in aircraft
-# }
+cnx_pax_arr_actual = {  # total pax per arr ac who cnx to another flt
+    i: sum(Pij[(i, j)] for j in aircraft)
+    for i in aircraft
+}
 
-# cnx_pct_actual = {i: cnx_pax_arr_actual[i]/P_arr[i] for i in aircraft}
+#cnx_pct_actual = {i: cnx_pax_arr_actual[i]/P_arr[i] for i in aircraft}
 
 # print(Pij)
 
@@ -443,10 +443,10 @@ print("-" * 100)
 for i in aircraft:
     print(f"{i:<3} {P_arr[i]:<10} {cnx_pct_plan[i]:<20} {cnx_pax_arr_plan[i]:<20} {Pi0[i]:<5} {cnx_pax_arr_plan[i]+Pi0[i]}")
 
-print(f"{'i':<3} {'P_arr':<10} {'cnx_pct_actual':<20} {'cnx_pax_arr_actual':<20} {'Pi0':<5} {'cnx_pax_arr_actual + Pi0'}")
-print("-" * 100)
-for i in aircraft:
-    print(f"{i:<3} {P_arr[i]:<10} {round(cnx_pct_actual[i], 2):<20} {cnx_pax_arr_actual[i]:<20} {Pi0[i]:<5} {cnx_pax_arr_actual[i]+Pi0[i]}")
+# print(f"{'i':<3} {'P_arr':<10} {'cnx_pct_actual':<20} {'cnx_pax_arr_actual':<20} {'Pi0':<5} {'cnx_pax_arr_actual + Pi0'}")
+# print("-" * 100)
+# for i in aircraft:
+#     print(f"{i:<3} {P_arr[i]:<10} {round(cnx_pct_actual[i], 2):<20} {cnx_pax_arr_actual[i]:<20} {Pi0[i]:<5} {cnx_pax_arr_actual[i]+Pi0[i]}")
 
 print(f"{'i':<3} {'P0i':<10} {'cnx_pax_dep':<20} {'P0i + cnx_pax_dep'}")
 print("-" * 100)
