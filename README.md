@@ -20,7 +20,6 @@ The model is implemented in Python using the Gurobi optimiser.
 | `DistanceMatrix.py` | Distance matrix of the hypothetical airport. |
 | `Sensitivity.py` | Sensitivity analyses, mathematical model-size calculations and post-processing. |
 | `verification_new.py` | Model verification using controlled scenarios. |
-| `validation.py` | Deterministic and random validation scenarios. |
 | `distancematrixvalidation.py` | Simplified distance matrix used for verification. |
 
 ## Installation
@@ -35,12 +34,20 @@ The following Python packages are required:
 Install the required packages using:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r Requirements.txt
 ```
 
 A valid Gurobi licence is required to execute the optimisation model.
 
 All commands should be executed from the project directory.
+
+A virtual environment is recommended:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r Requirements.txt
+```
 
 ## Running the optimisation model
 
@@ -86,7 +93,7 @@ The sensitivity analysis is selected by changing the `ANALYSIS` parameter at the
 | `gate` | Gate availability | 230 |
 | `delay` | Maximum flight delay | 130 |
 | `model_size` | Mathematical model-size calculations | 730 |
-| `postprocess` | Post-processing of existing results | 730 |
+| `postprocess` | Post-processing of existing results | – |
 | `help` | Display available options | – |
 
 After selecting the desired analysis, execute:
@@ -97,7 +104,7 @@ python Sensitivity.py
 
 The five sensitivity analyses comprise 730 optimisation configurations in total.
 
-The original numerical results are included in the submission folder. Running the sensitivity analyses again may overwrite existing CSV files and figures. It is therefore recommended to retain a copy of the original results.
+The original numerical results are included in the repository root. Running the sensitivity analyses again may overwrite existing CSV files and figures. It is therefore recommended to retain a copy of the original results.
 
 The post-processing option uses the existing numerical results without rerunning the optimisation problems.
 
@@ -109,23 +116,11 @@ Run the verification script using:
 python verification_new.py
 ```
 
-The verification scenario can be selected by activating the corresponding scenario definition within the script.
-
-Run the deterministic validation scenario using:
-
-```bash
-python validation.py deterministic
-```
-
-Run the random validation scenario using:
-
-```bash
-python validation.py random
-```
+The active verification scenario is selected by enabling the corresponding scenario definition within `verification_new.py`.
 
 ## Numerical results and figures
 
-The submission folder contains the numerical results and figures used throughout the accompanying report.
+The repository root contains the numerical results and figures used throughout the accompanying report.
 
 - `Sensitivity_*.csv`: Original sensitivity analysis results and summary statistics.
 - `Final_*.csv`: Post-processed results and combined summary statistics.
